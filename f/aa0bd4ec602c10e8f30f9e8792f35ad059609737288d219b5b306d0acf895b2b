@@ -121,7 +121,13 @@ const OREILLES = {
   gemini: async wav => { const j = await appel('gemini', () => b64(wav).then(x => gem(MOD.gemini.eco, JSON.stringify({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: x } }, { text: 'Transcris exactement ces paroles en français. Réponds seulement par les mots entendus, sans rien ajouter. Si personne ne parle, ne réponds rien.' }] }] })))); return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim(); }
 };
 /* plusieurs oreilles possibles : si l'une ne répond pas, la suivante prend le relais */
-f.ecoute = async wav => { let e0 = null; for (const q of ['openai', 'mistral', 'gemini'].filter(a)) try { return await OREILLES[q](wav); } catch (e) { e0 = e; } if (e0) throw e0; return null; };
-f.ecouteOk = () => a('openai') || a('gemini') || a('mistral');
+/* son oreille à lui, sur l'appareil : aucune clé, rien n'est envoyé. Elle se télécharge une fois, puis reste. */
+const ORL = self.ORL = { et: '', p: 0, w: null, n: 0, m: new Map(), err: '',
+  va() { if (ORL.w || ORL.et === 'ko') return; ORL.et = 'charge'; try { ORL.w = new Worker('voix/ecoute-fr.js?d=' + encodeURIComponent(JV.depot || ls('depO') || ''), { type: 'module' }); } catch (e) { ORL.et = 'ko'; ls('orlT', 0); return; }
+    ORL.w.onmessage = ({ data: d }) => { if (d.p != null) { ORL.p = d.p; if (d.p >= 99) ls('orlT', Date.now()); ORL.dit?.(); return; } if (d.pret) { ORL.et = 'pret'; ls('orlT', 0); ORL.dit?.(); return; } if (d.id) { ORL.m.get(d.id)?.(d); ORL.m.delete(d.id); return; } if (d.err) { ORL.err = d.err; ORL.et = 'rate'; ls('orlT', 0); ORL.w.terminate(); ORL.w = null; ORL.dit?.(); if (/téléch|fetch|network/i.test(d.err)) setTimeout(() => ORL.et === 'rate' && ORL.va(), 45e3); } };
+    ORL.w.onerror = () => { ORL.et = 'ko'; ls('orlT', 0); for (const g of ORL.m.values()) g({ err: '1' }); ORL.m.clear(); ORL.w = null; ORL.dit?.(); }; ORL.w.postMessage({}); },
+  async ecrit(wav) { const i = new Int16Array(await wav.slice(44).arrayBuffer()), w = new Float32Array(i.length); for (let k = 0; k < w.length; k++) w[k] = i[k] / 32768; const id = ++ORL.n; return new Promise((o, n) => { const t = setTimeout(() => { ORL.m.delete(id); n(err('api', 'Je n’ai pas bien entendu.')); }, 30e3); ORL.m.set(id, d => { clearTimeout(t); d.err ? n(err('api', 'Je n’ai pas bien entendu.')) : o(d.t); }); ORL.w.postMessage({ id, w }, [w.buffer]); }); } };
+f.ecoute = async wav => { let e0 = null; if (ORL.et === 'pret') try { return await ORL.ecrit(wav); } catch (e) { e0 = e; } for (const q of ['openai', 'mistral', 'gemini'].filter(a)) try { return await OREILLES[q](wav); } catch (e) { e0 = e; } if (e0) throw e0; return null; };
+f.ecouteOk = () => ORL.et === 'pret' || a('openai') || a('gemini') || a('mistral');
 return f;
 })();

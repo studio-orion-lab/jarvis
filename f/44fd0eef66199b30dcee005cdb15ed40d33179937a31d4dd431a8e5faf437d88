@@ -3,6 +3,7 @@
 // Le code n'est écrit nulle part ici : le serveur n'en garde qu'une empreinte, et ce qu'il range pour la montre est chiffré avec ce code.
 require __DIR__ . '/lib.php';
 function jm_dit($t, $code = 200){ http_response_code($code); header('Content-Type: text/plain; charset=utf-8'); header('Cache-Control: no-store'); echo $t; exit; }
+if (isset($_GET['cachet'])) jm_dit(substr(hash('sha256', 'cachet:' . jv_cle_depot()), 0, 16) . ' ' . require __DIR__ . '/version.php');
 if (!jv_hote() || $_SERVER['REQUEST_METHOD'] !== 'POST' || ($_SERVER['HTTP_ORIGIN'] ?? '') !== '' || ($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '') !== '') jm_dit('Rien ici.', 404);
 $n = jv_maj('montre-n', function(&$l){ $m = (int)(time() / 3600); if (($l['m'] ?? 0) !== $m) $l = ['m' => $m, 'n' => 0, 'r' => 0]; return $l; }); if ($n['r'] >= 30 || $n['n'] >= 120) jm_dit('Trop de demandes. Réessayez dans une heure.', 429);
 $raw = (string)file_get_contents('php://input', false, null, 0, 20000); $in = json_decode($raw, true) ?: $_POST; $code = trim((string)($in['c'] ?? '')); $t = trim(mb_substr(preg_replace('/\s+/u', ' ', (string)($in['t'] ?? '')), 0, 600));
