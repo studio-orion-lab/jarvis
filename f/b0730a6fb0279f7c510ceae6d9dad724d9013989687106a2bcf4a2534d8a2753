@@ -73,6 +73,8 @@ try {
   if ($op === 'monde') { require __DIR__ . '/monde.php'; jv_json(['ok' => true, 'monde' => (object)jv_monde($in['q'] ?? ['cours', 'infos', 'eco'])]); }
   if ($op === 'site') { require __DIR__ . '/monde.php'; $x = jv_prends(['s' => 'https://nextopen.fr/'])['s'] ?? ''; jv_json(['ok' => true, 'h' => is_string($x) && strlen($x) > 200 ? substr(hash('sha256', $x), 0, 24) : '']); } // le site public, surveillé depuis un autre hébergement
   if ($op === 'lire') { require __DIR__ . '/monde.php'; jv_json(['ok' => true] + jv_page((string)($in['u'] ?? ''))); }
+  // Relais vers les cerveaux qui refusent d'être appelés depuis un navigateur. Adresses fixées ici, la clé ne fait que passer : elle n'est ni gardée ni notée.
+  if ($op === 'relais') { jv_json(['ok' => true] + jv_relais($in)); }
   if ($op === 'maj') { jv_json(['ok' => true] + jv_pose_maj($in)); }
   if (in_array($op, ['maj', 'maj-auto', 'maj-source', 'maj-retour'], true) && !jv_appareil()) jv_non('Connexion requise.', 401, ['auth' => false]);
   if ($op === 'maj' || $op === 'maj-retour' || ($op === 'maj-source' && isset($in['depot']))) { if (jv_verrou()) jv_non('Jarvis est verrouillé.', 423, ['verrou' => true]); }

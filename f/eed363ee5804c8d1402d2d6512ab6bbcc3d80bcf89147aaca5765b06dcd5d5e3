@@ -1,5 +1,5 @@
 /* Jarvis hors de l'écran : fichiers gardés sur l'appareil et notifications */
-const V = 'jarvis-1.5.3', LOURD = 'jarvis-voix-1';
+const V = 'jarvis-1.5.4', LOURD = 'jarvis-voix-1';
 const CLE = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6cv0PulH03JgmWAMykuGj19I5wLpQVhlffnwSWxb6uizGoCSC3HbTM/+qIR1mFmjPHE8XE+Gowc+cR9gOmVgaw==', ICI = new URL('./', location).pathname, b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const NOYAU = ['index.html', 'socle.js', 'cerveau.js', 'coffre.js', 'three.min.js', 'data.json'];
 /* Chaque fichier de Jarvis est comparé à une liste signée. Un fichier modifié sur le site sans la signature n'est jamais servi par l'appli installée. */
@@ -39,6 +39,6 @@ self.addEventListener('fetch', e => {
 self.addEventListener('push', e => e.waitUntil((async () => {
   let l = []; try { const r = await fetch('api.php?op=avis', { credentials: 'same-origin' }); l = (await r.json()).avis || []; } catch {}
   if (!l.length) l = [{ t: 'Jarvis', x: 'J’ai quelque chose pour vous.' }];
-  for (const a of l.slice(-3)) await self.registration.showNotification(a.t, { body: a.x, icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', tag: 'jarvis-' + (a.q || ''), lang: 'fr' });
+  for (const a of l.slice(-3)) await self.registration.showNotification(a.t, { body: a.x, icon: 'icones/jarvis-192.png', badge: 'icones/jarvis-192.png', tag: 'jarvis-' + (a.q || ''), lang: 'fr' });
 })()));
 self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil((async () => { const l = await self.clients.matchAll({ type: 'window' }); if (l[0]) return l[0].focus(); return self.clients.openWindow('./'); })()); });

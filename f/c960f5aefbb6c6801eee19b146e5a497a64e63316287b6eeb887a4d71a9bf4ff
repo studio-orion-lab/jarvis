@@ -123,3 +123,15 @@ function jv_pose_maj(array $in){
   uksort($c, fn($x, $y) => ($x === 'version.php') - ($y === 'version.php')); foreach ($c as $p => $h) { $t = __DIR__ . "/$p"; rename("$t.tmp", $t); if (function_exists('opcache_invalidate') && substr($p, -4) === '.php') @opcache_invalidate($t, true); }
   foreach (glob("$d/*") as $f) @unlink($f); @rmdir($d); return ['v' => $j['version']];
 }
+const JV_CERVEAUX = ['mistral' => ['chat' => 'https://api.mistral.ai/v1/chat/completions', 'ecoute' => 'https://api.mistral.ai/v1/audio/transcriptions', 'modeles' => 'https://api.mistral.ai/v1/models'], 'ollama' => ['chat' => 'https://ollama.com/v1/chat/completions', 'modeles' => 'https://ollama.com/v1/models']];
+function jv_relais(array $in){
+  $u = JV_CERVEAUX[(string)($in['q'] ?? '')][$a = (string)($in['a'] ?? '')] ?? null; $k = (string)($in['cle'] ?? ''); if (!$u || !preg_match('/^[\x21-\x7e]{20,300}$/', $k)) throw new Exception('Demande de cerveau invalide.');
+  $n = jv_maj('relais', function(&$l){ $m = (int)(time() / 3600); if (($l['m'] ?? 0) !== $m) $l = ['m' => $m, 'n' => 0]; return ++$l['n']; }); if ($n > 600) throw new Exception('Trop de demandes cette heure-ci.');
+  @set_time_limit(130); if (!empty($_SESSION)) session_write_close(); $f = null; $c = curl_init((defined('JV_ESSAI_CERVEAU') ? JV_ESSAI_CERVEAU . '/' . $in['q'] . '/' . $a : $u)); $h = ['Authorization: Bearer ' . $k, 'Accept: application/json'];
+  $o = [CURLOPT_RETURNTRANSFER => true, CURLOPT_FOLLOWLOCATION => false, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 120, CURLOPT_USERAGENT => 'Jarvis'];
+  if (!defined('JV_ESSAI_CERVEAU')) $o[CURLOPT_PROTOCOLS] = CURLPROTO_HTTPS;
+  if ($a === 'chat') { $o[CURLOPT_POST] = true; $o[CURLOPT_POSTFIELDS] = (string)($in['corps'] ?? ''); $h[] = 'Content-Type: application/json'; if (json_decode($o[CURLOPT_POSTFIELDS]) === null) throw new Exception('Demande de cerveau invalide.'); }
+  if ($a === 'ecoute') { $w = base64_decode((string)($in['son'] ?? ''), true); if ($w === false || strlen($w) < 100) throw new Exception('Son illisible.'); $f = tempnam(sys_get_temp_dir(), 'jv'); file_put_contents($f, $w); $o[CURLOPT_POST] = true; $o[CURLOPT_POSTFIELDS] = ['model' => preg_replace('/[^a-z0-9.-]/', '', (string)($in['modele'] ?? '')), 'language' => 'fr', 'file' => new CURLFile($f, 'audio/wav', 'voix.wav')]; }
+  $o[CURLOPT_HTTPHEADER] = $h; curl_setopt_array($c, $o); $r = curl_exec($c); $s = (int)curl_getinfo($c, CURLINFO_RESPONSE_CODE); curl_close($c); if ($f) @unlink($f);
+  return ['c' => $r === false ? 0 : $s, 'r' => $r === false ? null : json_decode($r, true)];
+}
