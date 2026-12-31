@@ -73,6 +73,13 @@ try {
   if ($op === 'monde') { require __DIR__ . '/monde.php'; jv_json(['ok' => true, 'monde' => (object)jv_monde($in['q'] ?? ['cours', 'infos', 'eco'])]); }
   if ($op === 'site') { require __DIR__ . '/monde.php'; $x = jv_prends(['s' => 'https://nextopen.fr/'])['s'] ?? ''; jv_json(['ok' => true, 'h' => is_string($x) && strlen($x) > 200 ? substr(hash('sha256', $x), 0, 24) : '']); } // le site public, surveillé depuis un autre hébergement
   if ($op === 'lire') { require __DIR__ . '/monde.php'; jv_json(['ok' => true] + jv_page((string)($in['u'] ?? ''))); }
+  // La montre : une empreinte de son code, un résumé chiffré, et les notes dictées au poignet que Jarvis vient chercher
+  if ($op === 'montre') { $f = (string)($in['f'] ?? '');
+    if ($f === 'poser') { if (!preg_match('/^[a-f0-9]{64}$/', (string)($in['h'] ?? '')) || !preg_match('#^[A-Za-z0-9+/=]{40,60000}$#', (string)($in['s'] ?? ''))) jv_non('Données invalides.', 400); jv_maj('montre', function(&$m) use ($in){ if (($m['h'] ?? '') !== $in['h']) $m = ['f' => []]; $m['h'] = $in['h']; $m['s'] = $in['s']; $m['t'] = time(); }); jv_json(['ok' => true]); }
+    if ($f === 'couper') { jv_ecrire('montre', []); jv_json(['ok' => true]); }
+    if ($f === 'prendre') { $m = jv_lire('montre'); jv_json(['ok' => true, 'h' => $m['h'] ?? '', 'l' => $m['f'] ?? []]); }
+    if ($f === 'recu') { $n = array_map('strval', (array)($in['l'] ?? [])); jv_maj('montre', function(&$m) use ($n){ if ($m) $m['f'] = array_values(array_diff($m['f'] ?? [], $n)); }); jv_json(['ok' => true]); }
+    jv_non('Demande inconnue.', 400); }
   // Relais vers les cerveaux qui refusent d'être appelés depuis un navigateur. Adresses fixées ici, la clé ne fait que passer : elle n'est ni gardée ni notée.
   if ($op === 'relais') { jv_json(['ok' => true] + jv_relais($in)); }
   if ($op === 'maj') { jv_json(['ok' => true] + jv_pose_maj($in)); }
