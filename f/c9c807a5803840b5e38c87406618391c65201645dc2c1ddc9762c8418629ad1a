@@ -1,5 +1,5 @@
 /* Jarvis hors de l'écran : fichiers gardés sur l'appareil et notifications */
-const V = 'jarvis-1.5.5', LOURD = 'jarvis-voix-1';
+const V = 'jarvis-1.5.6', LOURD = 'jarvis-voix-1';
 const CLE = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6cv0PulH03JgmWAMykuGj19I5wLpQVhlffnwSWxb6uizGoCSC3HbTM/+qIR1mFmjPHE8XE+Gowc+cR9gOmVgaw==', ICI = new URL('./', location).pathname, b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const NOYAU = ['index.html', 'socle.js', 'cerveau.js', 'coffre.js', 'three.min.js', 'data.json'];
 /* Chaque fichier de Jarvis est comparé à une liste signée. Un fichier modifié sur le site sans la signature n'est jamais servi par l'appli installée. */

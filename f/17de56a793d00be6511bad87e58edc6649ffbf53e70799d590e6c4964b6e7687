@@ -17,11 +17,11 @@ async function http(q, url, init) {
 }
 function refus(q, st, j) {
   const r = { status: st }, m = String(j?.error?.message || (typeof j?.error === 'string' ? j.error : '') || (typeof j?.message === 'string' ? j.message : j?.message && JSON.stringify(j.message)) || j?.detail && JSON.stringify(j.detail) || st);
-  if (r.status === 401 || r.status === 403) throw err('cle', 'La clé de ' + NOMS[q] + ' est refusée. Vérifiez-la dans Réglages, « Mes cerveaux ».');
-  if (q === 'gemini' && r.status === 429) throw err('rate_limited', 'Gemini a atteint sa limite du moment. Réessayez dans une minute.');
+  if (r.status === 401 || r.status === 403 && !/location|country|region/i.test(m) || r.status === 400 && /api.?key|credential/i.test(m)) throw Object.assign(err('cle', 'La clé de ' + NOMS[q] + ' est refusée. Raison donnée : ' + m.slice(0, 160)), { http: st, m });
+  if (q === 'gemini' && r.status === 429) throw err('rate_limited', 'Gemini gratuit a atteint sa limite du moment. Réessayez dans une minute.');
   if ((r.status === 402 || /credit|billing|quota|insufficient/i.test(m))) throw err('credit', 'Le compte ' + NOMS[q] + ' n’a plus de crédit.');
   if (r.status === 429) throw err('rate_limited', NOMS[q] + ' reçoit trop de demandes. Réessayez dans une minute.');
-  throw Object.assign(err('api', NOMS[q] + ' ne répond pas pour le moment.'), { http: r.status, m });
+  throw Object.assign(err('api', NOMS[q] + ' ne répond pas pour le moment (' + r.status + ' : ' + m.slice(0, 120) + ').'), { http: r.status, m });
 }
 const TETE = { claude: () => ({ 'Content-Type': 'application/json', 'x-api-key': K().claude, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }), openai: () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + K().openai }), gemini: () => ({ 'Content-Type': 'application/json', 'x-goog-api-key': K().gemini }) };
 /* un modèle a disparu : on prend le plus récent de la même famille */
@@ -59,9 +59,17 @@ async function openai(ms, o, im) {
   } return { text: txt, sources: S, truncated: true };
 }
 const epure = s => { if (!s || typeof s !== 'object') return s; if (Array.isArray(s)) return s.map(epure); const o = {}; for (const [k, v] of Object.entries(s)) if (!/^(additionalProperties|\$schema|default)$/.test(k)) o[k] = epure(v); return o; };
+let gemR = 0;
+async function gem(m, body, signal) {
+  if (!gemR) try { return await http('gemini', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: TETE.gemini(), signal, body }); } catch (e) { if (e.code !== 'hors_ligne' && !/location|country|region/i.test(e.m || '')) throw e; }
+  const j = await relais('gemini', 'chat', { modele: m, corps: body }); gemR = 1; return j;
+}
 /* l'offre gratuite de Gemini n'a pas la recherche Google et peu de questions par minute : on se passe de l'une, puis on prend le petit modèle */
 async function gemini(ms, o, im) {
+  const jour = new Date().toDateString(), sat = ls('gemSat') === jour; if (sat) o = { ...o, eco: 1 };
   try { return await gemini1(ms, o, im); } catch (e) {
+    /* le gros modèle gratuit ne donne qu'une vingtaine de réponses par jour : le petit prend la suite, avec tous les outils */
+    if (e.code === 'rate_limited' && !o.eco && K().force !== 'eco') { ls('gemSat', jour); return gemini(ms, { ...o, eco: 1 }, im); }
     if (e.code !== 'rate_limited' && !(e.http === 400 && o.webSearch)) throw e;
     if (o.webSearch) { const z = ms.slice(); z[z.length - 1] = { ...z.at(-1), content: z.at(-1).content + '\n\n(Tu n’as pas accès à internet pour cette réponse. Si l’information a pu changer, dis-le clairement et n’invente aucun chiffre ni aucune source.)' }; try { return await gemini1(z, { ...o, webSearch: false, tools: [] }, im); } catch (e2) { if (e2.code !== 'rate_limited') throw e2; return gemini1(z, { ...o, webSearch: false, tools: [], eco: 1 }, im); } }
     if (o.tools?.length || K().force === 'eco') throw e; return gemini1(ms, { ...o, eco: 1 }, im);
@@ -71,7 +79,7 @@ async function gemini1(ms, o, im) {
   const C = ms.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })), T = o.tools || [], S = []; if (im.length) C[C.length - 1].parts.push(...im.map(d => ({ inlineData: { mimeType: 'image/jpeg', data: d } })));
   const tl = o.webSearch ? [{ google_search: {} }] : T.length ? [{ functionDeclarations: T.map(t => { const p = epure(t.inputSchema); return { name: t.name, description: t.description, ...(p && Object.keys(p.properties || {}).length ? { parameters: p } : {}) }; }) }] : null; let txt = '';
   for (let k = 0; k < 16; k++) {
-    const j = await appel('gemini', m => http('gemini', 'https://generativelanguage.googleapis.com/v1beta/models/' + (o.eco ? MOD.gemini.eco : m) + ':generateContent', { method: 'POST', headers: TETE.gemini(), signal: o.signal, body: JSON.stringify({ contents: C, ...(tl ? { tools: tl } : {}), generationConfig: { maxOutputTokens: o.long ? 16000 : 6000 } }) }));
+    const j = await appel('gemini', m => gem(o.eco ? MOD.gemini.eco : m, JSON.stringify({ contents: C, ...(tl ? { tools: tl } : {}), generationConfig: { maxOutputTokens: o.long ? 16000 : 6000 } }), o.signal));
     compte(o.eco ? MOD.gemini.eco : modele('gemini'), j.usageMetadata?.promptTokenCount || 0, (j.usageMetadata?.candidatesTokenCount || 0) + (j.usageMetadata?.thoughtsTokenCount || 0)); const c = j.candidates?.[0], p = c?.content?.parts || []; (c?.groundingMetadata?.groundingChunks || []).forEach(z => src(S, z.web?.uri, z.web?.title)); const t = p.filter(x => x.text && !x.thought).map(x => x.text).join(''); if (t) txt = t;
     const ap = p.filter(x => x.functionCall); if (!ap.length) return { text: txt, sources: S, truncated: c?.finishReason === 'MAX_TOKENS' }; C.push(c.content); const r = []; for (const x of ap) r.push({ functionResponse: { name: x.functionCall.name, ...(x.functionCall.id ? { id: x.functionCall.id } : {}), response: { result: (await outil(T, x.functionCall.name, x.functionCall.args)).slice(0, 60000) } } }); C.push({ role: 'user', parts: r });
   } return { text: txt, sources: S, truncated: true };
@@ -104,13 +112,13 @@ async function demande(entree, o = {}) {
 const f = demande; f.limits = async () => ({ images: true, webSearch: true, tools: { maxCount: 64 } });
 f.json = async (x, o) => { const { text } = await demande(x, o), i = text.search(/[\[{]/), j = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']')); return JSON.parse(text.slice(i, j + 1)); };
 f.pret = () => ordre().length > 0; f.depense = dep; f.ordre = () => ordre().map(q => NOMS[q]); f.a = a; f.modele = modele; f.NOMS = NOMS;
-f.essai = async q => { const r = await QUI[q]([{ role: 'user', content: 'Réponds juste : oui.' }], {}, []); return !!r.text; };
+f.essai = async q => { const r = await QUI[q]([{ role: 'user', content: 'Réponds juste : oui.' }], { eco: 1 }, []); return !!r.text; };
 /* la parole en texte, quand le téléphone ne sait pas le faire lui-même */
 const entend = async (wav, m) => { const d = new FormData(); d.append('file', wav, 'voix.wav'); d.append('model', m); d.append('language', 'fr'); return ((await http('openai', 'https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + K().openai }, body: d })).text || '').trim(); };
 const OREILLES = {
   openai: async wav => { try { return await entend(wav, ls('mod.oreille') || 'gpt-4o-mini-transcribe'); } catch (e) { if (e.http !== 404 && e.http !== 400) throw e; const l = ((await http('openai', 'https://api.openai.com/v1/models', { headers: TETE.openai() })).data || []).map(m => m.id).filter(x => /transcribe|whisper/.test(x) && !/diarize|realtime|live/.test(x)).sort((x, y) => /mini/.test(y) - /mini/.test(x) || (x < y ? 1 : -1)); if (!l[0]) throw e; const t = await entend(wav, l[0]); ls('mod.oreille', l[0]); return t; } },
   mistral: async wav => { const son = await b64(wav), va = m => relais('mistral', 'ecoute', { modele: m, son }).then(j => String(j.text || '').trim()); try { return await va(ls('mod.voxtral') || 'voxtral-mini-latest'); } catch (e) { if (![400, 404, 422].includes(e.http)) throw e; const t = await va('voxtral-mini-transcribe-3'); ls('mod.voxtral', 'voxtral-mini-transcribe-3'); return t; } },
-  gemini: async wav => { const j = await appel('gemini', m => b64(wav).then(x => http('gemini', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: TETE.gemini(), body: JSON.stringify({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: x } }, { text: 'Transcris exactement ces paroles en français. Réponds seulement par les mots entendus, sans rien ajouter. Si personne ne parle, ne réponds rien.' }] }] }) }))); return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim(); }
+  gemini: async wav => { const j = await appel('gemini', () => b64(wav).then(x => gem(MOD.gemini.eco, JSON.stringify({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: x } }, { text: 'Transcris exactement ces paroles en français. Réponds seulement par les mots entendus, sans rien ajouter. Si personne ne parle, ne réponds rien.' }] }] })))); return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim(); }
 };
 /* plusieurs oreilles possibles : si l'une ne répond pas, la suivante prend le relais */
 f.ecoute = async wav => { let e0 = null; for (const q of ['openai', 'mistral', 'gemini'].filter(a)) try { return await OREILLES[q](wav); } catch (e) { e0 = e; } if (e0) throw e0; return null; };
