@@ -1,0 +1,160 @@
+/* Jarvis : ce qui le fait vivre chez vous. Porte d'entrée, Face ID, données chiffrées, notifications, robots.
+   Ce fichier rend à la page les mêmes services qu'elle avait ailleurs, sous le nom « claude ». */
+(() => {
+if (location.host.startsWith('www.')) { location.replace(location.href.replace('//www.', '//')); return; }
+const te = new TextEncoder(), td = new TextDecoder(), S = crypto.subtle;
+const b64e = b => { let s = ''; for (const o of new Uint8Array(b)) s += String.fromCharCode(o); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const b64d = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const J = self.JV = { code: null, cle: null, cles: () => ({}), pret: null };
+const NOM = (/iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1 ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : /Mac/.test(navigator.userAgent) ? 'Mac' : /Win/.test(navigator.userAgent) ? 'Ordinateur Windows' : 'Appareil');
+const VISAGE = /iPhone|iPad|Mac/.test(NOM) ? (NOM === 'Mac' ? 'Touch ID' : 'Face ID') : 'la reconnaissance de l’appareil';
+async function api(op, x = {}) {
+  let r; try { r = await fetch('api.php', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Jarvis': '1' }, body: JSON.stringify({ op, ...x }) }); } catch { throw Object.assign(Error('Pas de connexion.'), { code: 'hors_ligne' }); }
+  let j = null; try { j = await r.json(); } catch {}
+  if (j?.ok) return j; if (r.status === 423) verrouille(); if (r.status === 401 && op !== 'etat') { J.dehors = true; porte('code'); }
+  throw Object.assign(Error(j?.err || 'Le serveur ne répond pas comme prévu.'), { code: r.status });
+}
+J.api = api; J.nom = NOM; J.visage = VISAGE;
+/* un seul code pour tout : une moitié ouvre la porte du serveur, l'autre reste ici et ouvre le coffre */
+async function moitie(code, sel) { const k = await S.importKey('raw', te.encode(code.normalize('NFKC').trim()), 'PBKDF2', false, ['deriveBits']); return b64e(await S.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: te.encode('jarvis-porte-' + sel), iterations: 600000 }, k, 256)); }
+const secoursNet = s => s.toUpperCase().replace(/[^A-Z0-9]/g, ''), nSel = () => b64e(crypto.getRandomValues(new Uint8Array(18)));
+
+/* ---------- la porte ---------- */
+let P = null, ouvrePorte, enPorte = false; J.entre = new Promise(r => ouvrePorte = r);
+const CSS = `#jporte{position:fixed;inset:0;z-index:2147483000;background:radial-gradient(circle at 50% 30%,#0b1a26 0,#020305 62%);color:#EAF3FF;display:grid;place-items:end center;padding:24px 18px calc(24px + env(safe-area-inset-bottom));font:16px/1.45 Inter,system-ui,sans-serif;overflow:auto}#jporte[hidden]{display:none}#jporte .hal{position:absolute;left:50%;top:26%;width:min(58vw,300px);aspect-ratio:1;transform:translate(-50%,-50%);pointer-events:none}#jporte .hal i{position:absolute;inset:0;border-radius:50%;border:2px solid transparent;border-top-color:#FFC24A;border-right-color:#FFC24A66;animation:jt 3.4s linear infinite}#jporte .hal i:nth-child(2){inset:9%;border-top-color:#6FD3F2;border-right-color:transparent;border-left-color:#6FD3F255;animation-duration:5.2s;animation-direction:reverse}#jporte .hal i:nth-child(3){inset:20%;border-top-color:#FF9A3C;animation-duration:2.6s}#jporte .hal b{position:absolute;inset:39%;border-radius:50%;background:radial-gradient(circle,#FFFDF4,#FFE3B4 45%,#46B9DE55 72%,transparent)}@keyframes jt{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){#jporte .hal i{animation:none}}#jporte form{position:relative;width:min(420px,100%);display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:0;background:#05080FE6;border:1px solid #FFC24A59;border-radius:20px;padding:20px}#jporte h1{font:700 24px/1.15 'Space Grotesk',Inter,sans-serif;margin:0}#jporte p{margin:0;color:#C8D6EA}#jporte label{display:grid;gap:6px;font-size:15px;color:#C9D5E8}#jporte.vif{background:none;position:absolute;padding:12px 18px calc(18px + env(safe-area-inset-bottom))}@media(max-height:840px){#jporte.vif form{padding:16px;gap:9px}#jporte.vif input,#jporte.vif button{min-height:44px;padding-top:8px;padding-bottom:8px}}#jporte.vif .hal{display:none}#jporte.vif form{box-shadow:0 20px 80px #000}#chef.porte>:not(canvas):not(#jporte):not(.choc){visibility:hidden!important}#chef.porte .tete #hh{visibility:visible!important}#jporte input{font:inherit;font-size:17px;color:#fff;background:#0E1622;border:1px solid #2A3850;border-radius:12px;padding:12px 14px;width:100%;box-sizing:border-box}#jporte input:focus-visible,#jporte button:focus-visible{outline:2px solid #FFC24A;outline-offset:2px}#jporte button{font:600 16px Inter,system-ui,sans-serif;min-height:48px;border-radius:12px;border:1px solid #2A3850;background:none;color:#EAF3FF;cursor:pointer}#jporte button.p{background:#EAF3FF;color:#071230;border-color:#EAF3FF}#jporte button:disabled{opacity:.55}#jporte [role=status]{min-height:1.4em;color:#FFC24A}`;
+const ECR = {
+  cle: ['Bienvenue', 'Votre clé d’installation, puis un code de votre choix. Lui seul m’ouvrira.', [['c', 'Clé d’installation', 'text', 'off'], ['a', 'Votre code, 8 caractères au moins', 'password', 'new-password'], ['b', 'Encore une fois', 'password', 'new-password']], 'Créer mon Jarvis'],
+  code: ['Accès réservé', 'Entrez votre code pour me réveiller.', [['a', 'Code', 'password', 'current-password']], 'Entrer', ['secours', 'Code oublié']],
+  secours: ['Clé de secours', 'Les 24 caractères notés à la création, puis un nouveau code.', [['c', 'Clé de secours', 'text', 'off'], ['a', 'Nouveau code, 8 caractères au moins', 'password', 'new-password'], ['b', 'Encore une fois', 'password', 'new-password']], 'Ouvrir', ['code', 'Revenir au code']],
+  visage: ['C’est bien vous ?', 'Je reste fermé tant que je ne vous ai pas reconnu.', [], 'Ouvrir avec ' + VISAGE, ['deblo', 'Utiliser le code']],
+  deblo: ['Votre code', 'Il remplace ' + VISAGE + ' pour cette fois.', [['a', 'Code', 'password', 'current-password']], 'Ouvrir', ['visage', 'Revenir à ' + VISAGE]],
+  panne: ['Je n’arrive pas à me connecter', 'Vérifiez Internet, puis réessayez.', [], 'Réessayer']
+};
+function porte(m, msg = '') {
+  if (!P) { const s = document.createElement('style'); s.textContent = CSS; document.head.append(s); P = document.createElement('div'); P.id = 'jporte'; P.setAttribute('role', 'dialog'); P.setAttribute('aria-modal', 'true'); }
+  /* les dialogues de la page passent devant tout le reste : la porte se place dans le dernier ouvert */
+  const sc = document.getElementById('chef'), vif = !!sc?.open; if (vif) for (const d of document.querySelectorAll('dialog[open]')) if (d !== sc) d.close();
+  const hote = vif ? sc : document.body; if (P.parentNode !== hote) hote.append(P); P.classList.toggle('vif', vif); if (vif) sc.classList.add('porte');
+  enPorte = true; if (m !== 'visage') self.controle?.(0); P.hidden = !vue; const [t, x, ch, b, l] = ECR[m]; P.dataset.m = m;
+  P.innerHTML = `<div class="hal" aria-hidden="true"><i></i><i></i><i></i><b></b></div><form><h1>${t}</h1><p>${x}</p>${m === 'cle' || m === 'secours' ? '' : '<input type="text" autocomplete="username" value="Jarvis" hidden>'}${ch.map(([i, n, y, ac]) => `<label>${n}<input name="${i}" type="${y}" autocomplete="${ac}" ${y === 'text' ? 'autocapitalize="characters" spellcheck="false"' : ''} maxlength="80" required></label>`).join('')}<button class="p">${b}</button>${l ? `<button type="button" data-v="${l[0]}">${l[1]}</button>` : ''}<p role="status">${msg}</p></form>`;
+  P.querySelector('form').onsubmit = e => { e.preventDefault(); passe(m, new FormData(e.target)); }; const y = P.querySelector('[data-v]'); if (y) y.onclick = () => porte(y.dataset.v);
+}
+const dit = x => { const e = P?.querySelector('[role=status]'); if (e) e.textContent = x; }, faible = c => c.trim().length < 8 ? '8 caractères au moins.' : /^(.)\1+$/.test(c.trim()) || /^(0?123456789?0?|motdepasse|password|azertyui|qwertyui|jarvis.?.?|opentrade)$/i.test(c.trim()) ? 'Trop facile à deviner. Essayez une petite phrase.' : '';
+/* la vraie animation de Jarvis passe d'abord ; la porte se montre quand elle est finie */
+let vue = false; J.scene = () => { const c = document.getElementById('chef'); if (enPorte && P && c?.open) { c.append(P); P.classList.add('vif'); c.classList.add('porte'); } };
+J.montre = () => { if (vue) return; vue = true; if (!enPorte || !P) return; P.hidden = false; if (!matchMedia('(pointer:coarse)').matches) P.querySelector('input:not([hidden])')?.focus(); }; setTimeout(J.montre, 10000);
+const ferme = () => { enPorte = false; document.getElementById('chef')?.classList.remove('porte'); if (P) { P.hidden = true; P.remove(); } ouvrePorte(true); J.surOuvert?.(); };
+async function passe(m, f) {
+  const b = P.querySelector('.p'), v = i => String(f.get(i) || ''); if (b.disabled) return;
+  if (m === 'cle' || m === 'secours') { const w = faible(v('a')); if (w) return dit(w); if (v('a') !== v('b')) return dit('Les deux codes sont différents.'); }
+  b.disabled = true; dit('Un instant…');
+  try {
+    if (m === 'panne') return await demarre();
+    if (m === 'visage') { self.controle?.(1); await parVisage(); /* reconnu : les cercles passent au vert, puis Jarvis se lance */ P.hidden = true; await self.reconnuP?.(); return ferme(); }
+    if (m === 'cle') { const sel = nSel(); await api('installer', { cle: v('c'), sel, secret: await moitie(v('a'), sel), appareil: NOM }); J.code = v('a'); J.cleInst = v('c'); }
+    else if (m === 'code') { const e = await api('etat'); await api('entrer', { secret: await moitie(v('a'), e.sel || ''), appareil: NOM }); J.code = v('a'); }
+    else if (m === 'secours') { const sel = nSel(); await api('secours', { secours: await moitie(secoursNet(v('c')), 'secours'), sel, secret: await moitie(v('a'), sel), appareil: NOM }); J.code = v('a'); J.secours = v('c'); }
+    else if (m === 'deblo') { const e = await api('etat'); await api('code', { secret: await moitie(v('a'), e.sel || '') }); }
+    if (J.dehors) { location.reload(); return; } ferme();
+  } catch (e) { b.disabled = false; self.controle?.(0); dit(e?.name === 'NotAllowedError' ? 'Annulé. Touchez le bouton pour recommencer.' : e.message || 'Ça n’a pas marché. Réessayez.'); }
+}
+async function parVisage() { const d = await api('defi'), c = await navigator.credentials.get({ publicKey: { challenge: b64d(d.defi), rpId: d.rp, userVerification: 'required', timeout: 60000, allowCredentials: d.cles.map(id => ({ type: 'public-key', id: b64d(id), transports: ['internal'] })) } }), r = c.response; await api('visage', { id: b64e(c.rawId), clientData: b64e(r.clientDataJSON), authData: b64e(r.authenticatorData), sig: b64e(r.signature) }); J.reconnu = Date.now(); }
+J.parVisage = parVisage; J.visageActiver = async () => { const d = await api('visage-defi'), c = await navigator.credentials.create({ publicKey: { challenge: b64d(d.defi), rp: { id: d.rp, name: 'Jarvis' }, user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Jarvis', displayName: 'Jarvis' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, timeout: 60000 } }), r = c.response; await api('visage-inscrire', { id: b64e(c.rawId), clientData: b64e(r.clientDataJSON), authData: b64e(r.getAuthenticatorData()), cle: b64e(r.getPublicKey()) }); };
+J.codeChange = async (ancien, nouveau) => { const e = await api('etat'), sel = nSel(); await api('changer', { ancien: await moitie(ancien, e.sel), sel, secret: await moitie(nouveau, sel) }); };
+J.secoursCode = async (cle, nouveau) => { const sel = nSel(); await api('secours', { secours: await moitie(secoursNet(cle), 'secours'), sel, secret: await moitie(nouveau, sel), appareil: NOM }); };
+J.secoursRanger = async s => api('secours-ranger', { secours: await moitie(secoursNet(s), 'secours') });
+function verrouille() { if (enPorte) return; porte('visage'); let sus = 0; try { sus = JSON.parse(localStorage.getItem('ot-sus')) || 0; } catch {} /* mis en suspens : il attend qu'on le lui demande */ if (document.visibilityState === 'visible' && !sus) passe('visage', new FormData()); }
+async function demarre() { let e; try { e = await api('etat', { ouverture: 1 }); } catch { return porte('panne'); } J.v = e.v; J.depot = e.depot || ''; J.rates = e.rates; if (!e.installe) return porte('cle'); if (!e.connecte) return porte('code'); if (e.verrou) return verrouille(); ferme(); }
+
+/* ---------- données : chaque document est chiffré ici avant de partir ---------- */
+const M = new Map(), EC = new Map(), ATT = new Map(); let rev = 0, premier, charge = new Promise(r => premier = r), cleD = null, aCle; const cleP = new Promise(r => aCle = r);
+J.donneesCle = async brute => { cleD = await S.importKey('raw', b64d(brute), 'AES-GCM', false, ['encrypt', 'decrypt']); await charge; await rejoue(); aCle(true); };
+const clair = p => p.startsWith('coffre/') || p.startsWith('ot~coffre/');
+async function scelle(p, v) { if (clair(p)) return JSON.stringify(v); await cleP; const iv = crypto.getRandomValues(new Uint8Array(12)); return b64e(iv) + '.' + b64e(await S.encrypt({ name: 'AES-GCM', iv, additionalData: te.encode(p) }, cleD, te.encode(JSON.stringify(v)))); }
+async function descelle(p, c) { if (c === null) return undefined; if (clair(p)) return JSON.parse(c); const [i, x] = c.split('.'); return JSON.parse(td.decode(await S.decrypt({ name: 'AES-GCM', iv: b64d(i), additionalData: te.encode(p) }, cleD, b64d(x)))); }
+const gele = v => { if (v && typeof v === 'object') { Object.values(v).forEach(gele); Object.freeze(v); } return v; }, snap = p => { const v = M.get(p); return { exists: v !== undefined, id: p.split('/')[1], data: () => v, metadata: {} }; };
+const liste = c => ({ docs: [...M.keys()].filter(p => p.startsWith(c + '/') && M.get(p) !== undefined).sort().map(snap) });
+function sonne(l) { const v = new Set(); for (const p of l) { v.add(p); v.add(p.split('/')[0]); } for (const k of v) for (const f of [...(EC.get(k) || [])]) try { f(k.includes('/') ? snap(k) : liste(k)); } catch (e) { console.error(e); } }
+let enc = new Map(); async function range(docs) { const ch = []; for (const [p, x] of Object.entries(docs)) { if (!clair(p) && !cleD) { enc.set(p, x); continue; } if ((ATT.get(p) || 0) > 0) continue; try { M.set(p, gele(await descelle(p, x.c))); ch.push(p); } catch { console.warn('illisible', p); } } sonne(ch); }
+async function rejoue() { const d = Object.fromEntries(enc); enc = new Map(); await range(d); }
+let enT = null; async function tire() { if (enT) return enT; return enT = (async () => { try { const r = await api('docs', { depuis: rev }); rev = r.rev; await range(r.docs); if (J.v && r.v && r.v !== J.v) J.neuf = r.v; premier(true); } catch (e) { if (e.code === 'hors_ligne') J.horsLigne?.(); } finally { enT = null; } })(); }
+let fil = Promise.resolve(); const ecrit = (p, v) => { ATT.set(p, (ATT.get(p) || 0) + 1); M.set(p, v === undefined ? undefined : gele(JSON.parse(JSON.stringify(v)))); sonne([p]); return fil = fil.catch(() => {}).then(async () => { try { await api('ecrire', { l: [{ p, c: v === undefined ? null : await scelle(p, v) }] }); } finally { ATT.set(p, ATT.get(p) - 1); } }); };
+J.semer = async docs => { const l = Object.entries(docs); for (let i = 0; i < l.length; i += 25) { const g = []; for (const [p, v] of l.slice(i, i + 25)) { g.push({ p, c: await scelle(p, v) }); M.set(p, gele(JSON.parse(JSON.stringify(v)))); } await api('ecrire', { l: g }); sonne(g.map(x => x.p)); } };
+const abonne = (k, f) => { if (!EC.has(k)) EC.set(k, new Set()); EC.get(k).add(f); return () => EC.get(k).delete(f); };
+const base = pre => ({
+  doc: p0 => { const p = pre + p0, ok = async () => { await charge; if (!clair(p)) { await cleP; await enT; } }; return { get: async () => { await ok(); return snap(p); }, set: async (d, o) => { await ok(); return ecrit(p, o?.merge ? { ...(M.get(p) || {}), ...d } : d); }, update: async d => { await ok(); return ecrit(p, { ...(M.get(p) || {}), ...d }); }, delete: async () => { await ok(); return ecrit(p, undefined); }, onSnapshot: f => { let fin = () => {}; ok().then(() => { f(snap(p)); fin = abonne(p, f); }); return () => fin(); } }; },
+  collection: c0 => { const c = pre + c0, ok = async () => { await charge; await cleP; await enT; }; return { get: async () => { await ok(); return liste(c); }, onSnapshot: f => { let fin = () => {}; ok().then(() => { f(liste(c)); fin = abonne(c, f); }); return () => fin(); } }; }
+});
+J.entre.then(async () => { await tire(); setInterval(() => { if (document.visibilityState === 'visible' && !enPorte) tire(); }, 7000); setInterval(() => { if (document.visibilityState === 'visible' && !enPorte) api('actif').catch(() => {}); }, 240000); });
+let cache0 = 0; document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { cache0 = Date.now(); return; } if (!enPorte && cache0) api('etat', Date.now() - cache0 > 60000 ? { ouverture: 1 } : {}).then(e => { if (!e.connecte) { J.dehors = true; porte('code'); } else if (e.verrou) verrouille(); else tire(); }).catch(() => {}); });
+
+/* ---------- voix de secours : celle de l'appareil ---------- */
+/* la voix de l'appareil, en secours. Sur iPhone : jamais « couper » juste avant « parler » (rien ne sort), un premier toucher pour l'autoriser, et on vérifie que le son est bien parti */
+const parole = () => {
+  const SS = speechSynthesis, IP = /iP(hone|ad|od)/.test(navigator.userAgent) || /Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+  let E = () => {}, k = 0, cur = null, att = null, cle = !IP, V = [];
+  const voix = () => { V = SS.getVoices().filter(v => /^fr/i.test(v.lang)); }; voix(); SS.addEventListener?.('voiceschanged', voix);
+  const choix = () => { if (!V.length) voix(); const f = V.filter(v => /fr[-_]FR/i.test(v.lang)), l = f.length ? f : V; return l.find(v => /(thomas|nicolas|daniel|paul|henri|claude).*(enhanced|premium|am.lior)/i.test(v.name + v.voiceURI)) || l.find(v => /thomas|nicolas|daniel|paul|henri|claude/i.test(v.name)) || l[0] || null; };
+  const touche = () => { if (att) { cle = true; const f = att; att = null; f(); } else if (!cle) { cle = true; try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; SS.speak(u); } catch {} } };
+  for (const e of ['touchend', 'click', 'keydown']) addEventListener(e, touche, true);
+  /* phrases courtes : au-delà d'une quinzaine de secondes, certains appareils se taisent au milieu */
+  const coupe = x => { const o = []; for (const p of String(x).match(/[^.!?…]+[.!?…»]*\s*/g) || [x]) { if (o.length && (o[o.length - 1] + p).length < 170) o[o.length - 1] += p; else o.push(p); } return o.filter(p => /\S/.test(p)); };
+  const un = (x, n, essai) => new Promise((ok, ko) => {
+    const u = cur = new SpeechSynthesisUtterance(x); let parti = false, fini = false; u.lang = 'fr-FR'; u.rate = 1.05; u.voice = choix(); self.__u = u;
+    const fin = (f, a) => { if (!fini) { fini = true; clearInterval(g); f(a); } };
+    u.onstart = () => { parti = true; if (n === k) E({ state: 'speaking' }); };
+    u.onend = () => fin(ok, true);
+    u.onerror = e => /interrupted|cancel/.test(e.error) ? fin(ok, false) : /not-allowed/.test(e.error) ? fin(ok, 'geste') : fin(ko, e);
+    const t0 = Date.now(), g = setInterval(() => { if (n !== k) return fin(ok, false); if (!parti && Date.now() - t0 > (essai ? 1500 : 1200)) { SS.cancel(); fin(ok, essai ? 'geste' : 'encore'); } }, 120);
+    const va = () => { if (n === k) { try { SS.resume(); SS.speak(u); } catch (e) { fin(ko, e); } } };
+    if (SS.speaking || SS.pending) { SS.cancel(); setTimeout(va, 160); } else va();
+  });
+  const speak = async x => {
+    const n = ++k; att = null; if (SS.speaking || SS.pending) SS.cancel();
+    try { for (const p of coupe(x)) { let r = await un(p, n, 0); if (r === 'encore') { await new Promise(r => setTimeout(r, 180)); r = await un(p, n, 1); } if (n !== k) return; if (r === 'geste') { E({ state: 'bloque' }); att = () => speak(x).catch(() => {}); return; } } }
+    finally { if (n === k && !att) E({ state: 'idle' }); }
+  };
+  return { speak, stop: async () => { k++; att = null; SS.cancel(); E({ state: 'idle' }); }, onState: f => E = f };
+};
+
+/* ---------- les robots de Jarvis : des missions, à l'heure dite, tant qu'il est ouvert ; en retard, elles partent à l'ouverture ---------- */
+const TZ = 'Europe/Paris', heureP = d => Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map(x => [x.type, x.value]));
+const champ = (c, v, min) => c.split(',').some(p => { const [r, s] = p.split('/'), n = +(s || 1); if (r === '*') return (v - min) % n === 0; const [a, b] = r.split('-').map(Number); return b === undefined ? (s ? v >= a && (v - a) % n === 0 : v === a) : v >= a && v <= b && (v - a) % n === 0; });
+function suivant(cron, d0) { const m = /^(?:CRON_TZ=\S+ )?(\S+) (\S+) (\S+) (\S+) (\S+)$/.exec(cron || ''); if (!m) return ''; let d = new Date(Math.floor(d0 / 6e4) * 6e4 + 6e4); for (let i = 0; i < 12000; i++) { const p = heureP(d), j = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday); if (!champ(m[4], +p.month, 1) || !champ(m[3], +p.day, 1) || !champ(m[5].replace(/7/g, '0'), j, 0) || !champ(m[2], +p.hour, 0)) { d = new Date(+d + (60 - +p.minute) * 6e4); continue; } if (champ(m[1], +p.minute, 0)) return d.toISOString(); d = new Date(+d + 6e4); } return ''; }
+function moment(x) { const m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::\d\d)?\[Europe\/Paris\]$/.exec(x || ''); if (!m) return x ? new Date(x).toISOString() : ''; let t = Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]); for (let i = 0; i < 2; i++) { const p = heureP(new Date(t)); t += Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5]) - Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute); } return new Date(t).toISOString(); }
+J.suivant = suivant; J.moment = moment;
+const DB = base(''), taches = () => liste('taches').docs.map(d => ({ ...d.data() }));
+function robots(o, i) {
+  const l = taches(), t = l.find(t => t.id === i.trigger_id), pose = async t => { await DB.doc('taches/' + t.id).set(t); return { trigger: t }; };
+  if (o === 'list_environments') return { environments: [{ environment_id: 'env_maison' }] };
+  if (o === 'list_triggers') return { data: l, has_more: false };
+  if (o === 'create_trigger') { const n = { id: 'rob_' + Date.now().toString(36), name: String(i.name || 'Robot').slice(0, 90), prompt: String(i.prompt || '').slice(0, 20000), cron_expression: i.cron_expression || '', enabled: true, last_fired_at: '', fait: '' }; if (i.run_once_at) n.run_once_at = n.next_run_at = moment(i.run_once_at); else n.next_run_at = suivant(n.cron_expression, Date.now()); return pose(n); }
+  if (!t) throw { code: 'introuvable' };
+  if (o === 'update_trigger') { if (i.enabled !== undefined) t.enabled = i.enabled; if (i.cron_expression) t.cron_expression = i.cron_expression; if (i.name) t.name = i.name; if (i.prompt) t.prompt = i.prompt; t.next_run_at = t.enabled ? t.run_once_at || suivant(t.cron_expression, Date.now()) : ''; return pose(t); }
+  if (o === 'fire_trigger') { t.next_run_at = new Date().toISOString(); t.enabled = true; return pose(t); }
+  throw { code: 'introuvable' };
+}
+let enR = false; async function tournee() {
+  if (enR || enPorte || document.visibilityState !== 'visible' || !J.travail || !J.capable?.()) return; const t = taches().find(t => t.enabled !== false && t.next_run_at && Date.parse(t.next_run_at) <= Date.now()); if (!t) return;
+  enR = true; const n = { ...t, last_fired_at: new Date().toISOString(), next_run_at: t.run_once_at ? '' : suivant(t.cron_expression, Date.now()) }; if (t.run_once_at) n.enabled = false; await DB.doc('taches/' + t.id).set(n);
+  try { if (!/^Rappel : /.test(t.name)) await J.travail(t); n.last_run = { status: 'OK' }; } catch (e) { n.last_run = { status: 'FAILED' }; J.rate?.(t, e); } finally { enR = false; const z = M.get('taches/' + t.id); if (z) DB.doc('taches/' + t.id).set({ ...z, last_run: n.last_run }); }
+}
+setInterval(tournee, 15000);
+
+/* ---------- OpenTrade, dans sa fenêtre ---------- */
+const embed = () => ({ render: async (el, appel) => { const f = document.createElement('iframe'); f.src = 'opentrade/index.html'; f.title = 'OpenTrade'; f.style = 'border:0;width:100%;height:100%;display:block;background:#F6F5F2'; let g = () => {}, st = () => {}, pret = false, der = appel; const env = () => pret && f.contentWindow.postMessage({ jvE: der.input.input }, location.origin); addEventListener('message', e => { if (e.source !== f.contentWindow || e.origin !== location.origin) return; if (e.data?.jvPret) { pret = true; st({ status: 'live' }); env(); } else if (e.data?.jvM) g(e.data.jvM); }); el.innerHTML = ''; el.append(f); return { status: 'live', onMessage: h => g = h, onStatus: h => st = h, update: async a => { der = a; env(); }, remove() { f.remove(); } }; } });
+
+/* ---------- notifications ---------- */
+J.notif = { etat: () => !('serviceWorker' in navigator) || !('PushManager' in self) ? 'absent' : Notification.permission === 'granted' ? 'oui' : Notification.permission === 'denied' ? 'non' : 'demander', async activer() { if (await Notification.requestPermission() !== 'granted') throw Error('Les notifications sont refusées. Réglages de l’iPhone, Notifications, Jarvis, pour les autoriser.'); const r = await navigator.serviceWorker.ready, k = (await api('vapid')).cle; const a = await r.pushManager.getSubscription() || await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64d(k) }); await api('abonner', { endpoint: a.endpoint }); }, essai: () => api('prevenir', { texte: 'Tout fonctionne, Monsieur. Je vous préviendrai ici.' }) };
+J.rappels = l => api('rappels', { l }).catch(() => {});
+const dejaSW = !!navigator.serviceWorker?.controller;
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').then(r => { r.addEventListener('updatefound', () => { const n = r.installing; n?.addEventListener('statechange', () => { if (n.state === 'activated' && dejaSW) J.neuf = J.neuf || true; }); }); }).catch(() => {});
+/* une nouvelle version se pose d'elle-même, jamais pendant que vous parlez ou écrivez */
+setInterval(() => { if (J.neuf && J.calme?.() && !enPorte) { J.neuf = false; location.reload(); } }, 5000);
+
+const db = DB; J.dbOT = base('ot~');
+const mcp = { callTool: async (sv, o, i) => { if (sv !== 'Claude Code Remote') throw { code: 'server_not_connected' }; await charge; await cleP; return { payload: await robots(o, i || {}) }; } };
+const PERM = { state: async () => 'granted', request: async () => ({}) };
+self.claude = { use: async k => { if (k === 'permissions') return PERM; if (k === 'tts') return 'speechSynthesis' in self ? (J.parole ||= parole()) : null; if (k === 'embed') return embed(); if (k === 'mcp') return mcp; if (k === 'sample') return self.Cerveau || null; if (k === 'db') { await J.entre; return db; } return null; } };
+J.demarre = demarre; document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', () => setTimeout(demarre, 60)) : setTimeout(demarre, 60);
+})();

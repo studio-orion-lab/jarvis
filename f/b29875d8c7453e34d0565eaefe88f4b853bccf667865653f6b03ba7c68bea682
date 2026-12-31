@@ -1,0 +1,92 @@
+/* Les trois cerveaux de Jarvis : Claude, ChatGPT et Gemini, appelés directement depuis cet appareil avec vos clés. */
+self.Cerveau = (() => {
+const MOD = { claude: { fort: 'claude-sonnet-5-6', eco: 'claude-haiku-5-5' }, openai: { fort: 'gpt-6-sol', eco: 'gpt-6-luna' }, gemini: { fort: 'gemini-3.8-flash', eco: 'gemini-3.5-flash-lite' } };
+/* dollars par million de mots-machine, entrée et sortie, pour estimer la dépense */
+const PRIX = { 'claude-sonnet-5-6': [2, 10], 'claude-haiku-5-5': [.1, .5], 'gpt-6-luna': [.1, .5], 'gemini-3.8-flash': [1.5, 7.5], 'gemini-3.5-flash-lite': [.3, 2.5] }, NOMS = { claude: 'Claude', openai: 'ChatGPT', gemini: 'Gemini' };
+const ls = (k, v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem('jvc.' + k)); localStorage.setItem('jvc.' + k, JSON.stringify(v)); } catch { return null; } };
+const K = () => JV.cles() || {}, a = q => !!K()[q], mois = () => new Date().toISOString().slice(0, 7), dep = () => { const d = ls('dep'); return d?.m === mois() ? d : { m: mois(), d: 0, n: 0 }; };
+const ordre = () => { const p = K().premier; return [p, 'claude', 'openai', 'gemini'].filter((x, i, l) => x && a(x) && l.indexOf(x) === i); };
+const err = (code, dit) => Object.assign(Error(dit), { code, dit });
+function compte(m, i, o) { const p = PRIX[m] || [2, 10], d = dep(); d.d += (i * p[0] + o * p[1]) / 1e6; d.n++; ls('dep', d); }
+const b64 = b => new Promise((o, n) => { const r = new FileReader(); r.onload = () => o(r.result.split(',')[1]); r.onerror = n; r.readAsDataURL(b); });
+const REM = {}; const modele = q => { const f = K().force === 'eco' ? 'eco' : 'fort'; return REM[q + f] || ls('mod.' + q + f) || MOD[q][f]; };
+async function http(q, url, init) {
+  let r; try { r = await fetch(url, init); } catch (e) { if (e?.name === 'AbortError') throw e; throw err('hors_ligne', 'Je n’arrive pas à joindre ' + NOMS[q] + '. Vérifiez Internet.'); }
+  const j = await r.json().catch(() => ({})); if (r.ok) return j;
+  const m = String(j?.error?.message || j?.message || r.status);
+  if (r.status === 401 || r.status === 403) throw err('cle', 'La clé de ' + NOMS[q] + ' est refusée. Vérifiez-la dans Réglages, « Mes cerveaux ».');
+  if (q === 'gemini' && r.status === 429) throw err('rate_limited', 'Gemini a atteint sa limite du moment. Réessayez dans une minute.');
+  if (/credit|billing|quota|insufficient/i.test(m)) throw err('credit', 'Le compte ' + NOMS[q] + ' n’a plus de crédit.');
+  if (r.status === 429) throw err('rate_limited', NOMS[q] + ' reçoit trop de demandes. Réessayez dans une minute.');
+  throw Object.assign(err('api', NOMS[q] + ' ne répond pas pour le moment.'), { http: r.status, m });
+}
+const TETE = { claude: () => ({ 'Content-Type': 'application/json', 'x-api-key': K().claude, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }), openai: () => ({ 'Content-Type': 'application/json', Authorization: 'Bearer ' + K().openai }), gemini: () => ({ 'Content-Type': 'application/json', 'x-goog-api-key': K().gemini }) };
+/* un modèle a disparu : on prend le plus récent de la même famille */
+async function remplace(q) {
+  const f = K().force === 'eco' ? 'eco' : 'fort', u = { claude: 'https://api.anthropic.com/v1/models?limit=100', openai: 'https://api.openai.com/v1/models', gemini: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200' }[q], j = await http(q, u, { headers: TETE[q]() });
+  const l = (j.data || j.models || []).map(m => String(m.id || m.name || '').replace(/^models\//, '')), v = { claude: { fort: /^claude-sonnet-/, eco: /^claude-haiku-/ }, openai: { fort: /^gpt-[\d.]+-sol$/, eco: /^gpt-[\d.]+-luna$/ }, gemini: { fort: /^gemini-[\d.]+-flash$/, eco: /^gemini-[\d.]+-flash-lite$/ } }[q][f];
+  const n = x => (x.match(/\d+/g) || []).slice(0, 3).reduce((s, y, i) => s + Math.min(999, +y) / 1000 ** i, 0), b = l.filter(x => v.test(x)).sort((x, y) => n(y) - n(x))[0]; if (!b) throw err('api', NOMS[q] + ' a changé ses modèles. Dites-le à Claude, il mettra Jarvis à jour.'); REM[q + f] = b; ls('mod.' + q + f, b); return b;
+}
+const appel = async (q, f) => { try { return await f(modele(q)); } catch (e) { if (e.http === 404 || /model/i.test(e.m || '') && /not|exist|deprecat|retire|found/i.test(e.m)) return f(await remplace(q)); throw e; } };
+const outil = async (T, n, x) => { const t = T.find(t => t.name === n); if (!t) return 'Outil inconnu.'; try { const r = await t.execute(x || {}); return typeof r === 'string' ? r : JSON.stringify(r ?? 'Fait.'); } catch (e) { return 'Échec : ' + (e?.message || 'erreur'); } };
+const src = (l, u, t) => { if (/^https?:\/\//.test(u || '') && !l.some(x => x.url === u)) l.push({ url: u, title: t || u }); };
+
+async function claude(ms, o, im) {
+  const M = ms.map((m, i) => ({ role: m.role, content: i === 0 && m.content.length > 4000 ? [{ type: 'text', text: m.content, cache_control: { type: 'ephemeral' } }] : m.content })), T = o.tools || [], S = [];
+  if (im.length) M[M.length - 1] = { role: 'user', content: [...im.map(d => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: d } })), { type: 'text', text: ms.at(-1).content }] };
+  const tl = T.map(t => ({ name: t.name, description: t.description, input_schema: t.inputSchema || { type: 'object', properties: {} } })); if (o.webSearch) tl.push({ type: 'web_search_20250305', name: 'web_search', max_uses: o.long ? 12 : 4, user_location: { type: 'approximate', country: 'FR', timezone: 'Europe/Paris' } });
+  let txt = '';
+  for (let k = 0; k < 16; k++) {
+    const corps = m => JSON.stringify({ model: m, max_tokens: o.long ? 16000 : 4000, messages: M, ...(tl.length ? { tools: tl } : {}), ...(ls('sansEffort') ? {} : { output_config: { effort: o.long ? 'medium' : 'low' } }) });
+    let j; const va = () => appel('claude', m => http('claude', 'https://api.anthropic.com/v1/messages', { method: 'POST', headers: TETE.claude(), body: corps(m), signal: o.signal })); try { j = await va(); } catch (e) { if (!/output_config|effort/i.test(e.m || '')) throw e; ls('sansEffort', true); j = await va(); }
+    const u = j.usage || {}; compte(j.model?.replace(/-\d{8}$/, '') || modele('claude'), (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) * 1.25 + (u.cache_read_input_tokens || 0) * .1, u.output_tokens || 0);
+    const t = (j.content || []).filter(c => c.type === 'text'); t.forEach(c => (c.citations || []).forEach(z => src(S, z.url, z.title))); if (t.length) txt = (j.stop_reason === 'pause_turn' || o.webSearch && k ? txt : '') + t.map(c => c.text).join('');
+    M.push({ role: 'assistant', content: j.content }); if (j.stop_reason === 'pause_turn') continue; const ap = (j.content || []).filter(c => c.type === 'tool_use'); if (j.stop_reason !== 'tool_use' || !ap.length) return { text: txt, sources: S, truncated: j.stop_reason === 'max_tokens' };
+    const r = []; for (const c of ap) r.push({ type: 'tool_result', tool_use_id: c.id, content: (await outil(T, c.name, c.input)).slice(0, 60000) }); M.push({ role: 'user', content: r });
+  } return { text: txt, sources: S, truncated: true };
+}
+async function openai(ms, o, im) {
+  const I = ms.map(m => ({ role: m.role, content: m.content })), T = o.tools || [], S = [], tl = T.map(t => ({ type: 'function', name: t.name, description: t.description, parameters: t.inputSchema || { type: 'object', properties: {} }, strict: false })); if (o.webSearch) tl.push({ type: 'web_search', user_location: { type: 'approximate', country: 'FR' } });
+  if (im.length) I[I.length - 1] = { role: 'user', content: [{ type: 'input_text', text: ms.at(-1).content }, ...im.map(d => ({ type: 'input_image', image_url: 'data:image/jpeg;base64,' + d }))] };
+  let txt = ''; for (let k = 0; k < 16; k++) {
+    const j = await appel('openai', m => http('openai', 'https://api.openai.com/v1/responses', { method: 'POST', headers: TETE.openai(), signal: o.signal, body: JSON.stringify({ model: m, input: I, store: false, include: ['reasoning.encrypted_content'], reasoning: { effort: o.long ? 'medium' : 'low' }, max_output_tokens: o.long ? 16000 : 6000, ...(tl.length ? { tools: tl } : {}) }) }));
+    compte(j.model || modele('openai'), j.usage?.input_tokens || 0, j.usage?.output_tokens || 0); const out = j.output || [], t = out.filter(x => x.type === 'message').flatMap(x => x.content || []); t.forEach(c => (c.annotations || []).forEach(z => src(S, z.url, z.title))); if (t.length) txt = t.map(c => c.text || '').join(''); const ap = out.filter(x => x.type === 'function_call'); if (!ap.length) return { text: txt, sources: S, truncated: j.status === 'incomplete' };
+    I.push(...out); for (const c of ap) { let x = {}; try { x = JSON.parse(c.arguments || '{}'); } catch {} I.push({ type: 'function_call_output', call_id: c.call_id, output: (await outil(T, c.name, x)).slice(0, 60000) }); }
+  } return { text: txt, sources: S, truncated: true };
+}
+const epure = s => { if (!s || typeof s !== 'object') return s; if (Array.isArray(s)) return s.map(epure); const o = {}; for (const [k, v] of Object.entries(s)) if (!/^(additionalProperties|\$schema|default)$/.test(k)) o[k] = epure(v); return o; };
+/* l'offre gratuite de Gemini n'a pas la recherche Google et peu de questions par minute : on se passe de l'une, puis on prend le petit modèle */
+async function gemini(ms, o, im) {
+  try { return await gemini1(ms, o, im); } catch (e) {
+    if (e.code !== 'rate_limited' && !(e.http === 400 && o.webSearch)) throw e;
+    if (o.webSearch) { const z = ms.slice(); z[z.length - 1] = { ...z.at(-1), content: z.at(-1).content + '\n\n(Tu n’as pas accès à internet pour cette réponse. Si l’information a pu changer, dis-le clairement et n’invente aucun chiffre ni aucune source.)' }; try { return await gemini1(z, { ...o, webSearch: false, tools: [] }, im); } catch (e2) { if (e2.code !== 'rate_limited') throw e2; return gemini1(z, { ...o, webSearch: false, tools: [], eco: 1 }, im); } }
+    if (o.tools?.length || K().force === 'eco') throw e; return gemini1(ms, { ...o, eco: 1 }, im);
+  }
+}
+async function gemini1(ms, o, im) {
+  const C = ms.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })), T = o.tools || [], S = []; if (im.length) C[C.length - 1].parts.push(...im.map(d => ({ inlineData: { mimeType: 'image/jpeg', data: d } })));
+  const tl = o.webSearch ? [{ google_search: {} }] : T.length ? [{ functionDeclarations: T.map(t => { const p = epure(t.inputSchema); return { name: t.name, description: t.description, ...(p && Object.keys(p.properties || {}).length ? { parameters: p } : {}) }; }) }] : null; let txt = '';
+  for (let k = 0; k < 16; k++) {
+    const j = await appel('gemini', m => http('gemini', 'https://generativelanguage.googleapis.com/v1beta/models/' + (o.eco ? MOD.gemini.eco : m) + ':generateContent', { method: 'POST', headers: TETE.gemini(), signal: o.signal, body: JSON.stringify({ contents: C, ...(tl ? { tools: tl } : {}), generationConfig: { maxOutputTokens: o.long ? 16000 : 6000 } }) }));
+    compte(o.eco ? MOD.gemini.eco : modele('gemini'), j.usageMetadata?.promptTokenCount || 0, (j.usageMetadata?.candidatesTokenCount || 0) + (j.usageMetadata?.thoughtsTokenCount || 0)); const c = j.candidates?.[0], p = c?.content?.parts || []; (c?.groundingMetadata?.groundingChunks || []).forEach(z => src(S, z.web?.uri, z.web?.title)); const t = p.filter(x => x.text && !x.thought).map(x => x.text).join(''); if (t) txt = t;
+    const ap = p.filter(x => x.functionCall); if (!ap.length) return { text: txt, sources: S, truncated: c?.finishReason === 'MAX_TOKENS' }; C.push(c.content); const r = []; for (const x of ap) r.push({ functionResponse: { name: x.functionCall.name, ...(x.functionCall.id ? { id: x.functionCall.id } : {}), response: { result: (await outil(T, x.functionCall.name, x.functionCall.args)).slice(0, 60000) } } }); C.push({ role: 'user', parts: r });
+  } return { text: txt, sources: S, truncated: true };
+}
+const QUI = { claude, openai, gemini };
+async function demande(entree, o = {}) {
+  const l = o.qui ? [o.qui].filter(a) : ordre(); if (!l.length) throw err('sans_cle', 'Je n’ai pas encore de cerveau. Ouvrez Réglages, « Mes cerveaux », et collez une clé.');
+  const pl = +(K().plafond ?? 10); if (dep().d >= pl) throw err('plafond', 'J’ai atteint le plafond du mois, ' + pl + ' dollars. Vous pouvez le relever dans Réglages, « Mes cerveaux ».');
+  const ms = typeof entree === 'string' ? [{ role: 'user', content: entree }] : entree.map(m => ({ role: m.role, content: String(m.content) })), im = await Promise.all((o.images || []).map(b64)); let e0;
+  for (const q of l) try { const r = await QUI[q](ms, o, im); return { ...r, par: NOMS[q] }; } catch (e) { e0 = e; if (e?.name === 'AbortError' || !['api', 'credit', 'rate_limited', 'cle'].includes(e.code)) throw e; }
+  throw e0;
+}
+const f = demande; f.limits = async () => ({ images: true, webSearch: true, tools: { maxCount: 64 } });
+f.json = async (x, o) => { const { text } = await demande(x, o), i = text.search(/[\[{]/), j = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']')); return JSON.parse(text.slice(i, j + 1)); };
+f.pret = () => ordre().length > 0; f.depense = dep; f.ordre = () => ordre().map(q => NOMS[q]); f.a = a; f.modele = modele; f.NOMS = NOMS;
+f.essai = async q => { const r = await QUI[q]([{ role: 'user', content: 'Réponds juste : oui.' }], {}, []); return !!r.text; };
+/* la parole en texte, quand le téléphone ne sait pas le faire lui-même */
+const entend = async (wav, m) => { const d = new FormData(); d.append('file', wav, 'voix.wav'); d.append('model', m); d.append('language', 'fr'); return ((await http('openai', 'https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + K().openai }, body: d })).text || '').trim(); };
+f.ecoute = async wav => { if (a('openai')) { try { return await entend(wav, ls('mod.oreille') || 'gpt-4o-mini-transcribe'); } catch (e) { if (e.http !== 404 && e.http !== 400) { if (!a('gemini')) throw e; } else { const l = ((await http('openai', 'https://api.openai.com/v1/models', { headers: TETE.openai() })).data || []).map(m => m.id).filter(x => /transcribe|whisper/.test(x) && !/diarize|realtime|live/.test(x)).sort((x, y) => /mini/.test(y) - /mini/.test(x) || (x < y ? 1 : -1)); if (l[0]) { const t = await entend(wav, l[0]); ls('mod.oreille', l[0]); return t; } if (!a('gemini')) throw e; } } } if (a('gemini')) { const j = await appel('gemini', m => b64(wav).then(x => http('gemini', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { method: 'POST', headers: TETE.gemini(), body: JSON.stringify({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'audio/wav', data: x } }, { text: 'Transcris exactement ces paroles en français. Réponds seulement par les mots entendus, sans rien ajouter. Si personne ne parle, ne réponds rien.' }] }] }) }))); return (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim(); } return null; };
+f.ecouteOk = () => a('openai') || a('gemini');
+return f;
+})();

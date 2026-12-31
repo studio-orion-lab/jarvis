@@ -1,0 +1,50 @@
+/* Voix de Jarvis, calculée sur l'appareil, sans serveur : texte -> voix.
+   Modèle Supertonic 2 (Supertone Inc., code MIT, modèle OpenRAIL-M). Voix de synthèse d'origine, mélanges des voix du modèle. */
+import * as ort from './ort.js';
+const S={},HZ=42600;let VIT=1.25,PAS=6;/* VIT : allure, réglable à la voix (« parle plus vite ») *//* étapes de calcul : plus sur un appareil rapide, moins sur un lent *//* voix au choix : son timbre et son tirage de départ */const VO={majordome:['v-maj.bin',64],vive:['v-vive.bin',88],grave:['majordome.bin',9]};let QUI='majordome',vu='';let M=null,TTL=null,DP=null,file=Promise.resolve(),stop=0;
+/* chaque morceau : d'abord ce qui est déjà sur l'appareil ou sur le site, sinon le dépôt des mises à jour, vérifié à l'empreinte et gardé */
+let SRC='';const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+async function morceau(n){const k=new URL('./'+n,location.href).href;let c=null;try{c=await caches.open('jarvis-voix-1');const g=await c.match(k);if(g)return g}catch{}const r=await fetch('./'+n).catch(()=>null);if(r?.ok)return r;const h=M?.h?.[n];if(!SRC||!h)throw Error(n);const q=await fetch('https://raw.githubusercontent.com/'+SRC+'/main/f/'+h);if(!q.ok)throw Error(n);return{ok:true,body:q.body,h,c,k}}
+const lire=async(noms,av)=>{const l=await Promise.all(noms.map(async n=>{const r=await morceau(n);const rd=r.body.getReader(),p=[];for(;;){const{done,value}=await rd.read();if(done)break;p.push(value);av(value.length)}const B=new Blob(p);if(r.h){if(hex(await crypto.subtle.digest('SHA-256',await B.arrayBuffer()))!==r.h)throw Error(n);await r.c?.put(r.k,new Response(B,{headers:{'Content-Type':'application/octet-stream','Content-Length':String(B.size)}})).catch(()=>{})}return B}));return new Blob(l)};
+const deplie=async b=>new Uint8Array(await new Response(b.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+async function timbre(){const q=QUI;if(vu===q)return;const f=new Float32Array(await(await fetch('./'+VO[q][0])).arrayBuffer());TTL=new ort.Tensor('float32',f.slice(0,12800),[1,50,256]);DP=new ort.Tensor('float32',f.slice(12800,12928),[1,8,16]);BR=tirage(VO[q][1]);vu=q}
+async function charger(){M=await(await fetch('./majordome.json')).json();let n=0,der=0;const av=k=>{n+=k;const q=Math.min(99,n/M.total*100|0);if(q>der){der=q;postMessage({p:q})}};
+const mo=lire(['moteur.bin'],av),st=timbre(),K=['b','c','d','a'],D=K.map(k=>lire(M.parts[k],av));D.forEach(p=>p.catch(()=>{}));
+await st;
+ort.env.wasm.numThreads=1;ort.env.wasm.wasmBinary=(await deplie(await mo)).buffer;ort.env.logLevel='error';
+for(let i=0;i<K.length;i++){let b=await D[i];D[i]=null;b=await deplie(b);S[K[i]]=await ort.InferenceSession.create(b,{executionProviders:['wasm'],graphOptimizationLevel:'all'});b=null}
+await calcule('Oui.',2);postMessage({pret:1})}
+/* nombres et signes en toutes lettres */
+const U='zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit dix-neuf'.split(' '),D10=['','','vingt','trente','quarante','cinquante','soixante'];
+const nb=n=>{n=Math.floor(n);if(n<20)return U[n];if(n<70){const u=n%10,d=D10[n/10|0];return u?d+(u===1?' et un':'-'+U[u]):d}if(n<80)return n===71?'soixante et onze':'soixante-'+U[n-60];if(n<100)return n===80?'quatre-vingts':'quatre-vingt-'+U[n-80];if(n<1000){const c=n/100|0,r=n%100;return(c>1?U[c]+' ':'')+'cent'+(r?' '+nb(r):c>1?'s':'')}if(n<1e6){const c=n/1000|0,r=n%1000;return(c>1?nb(c).replace(/(cent|vingt)s$/,'$1')+' ':'')+'mille'+(r?' '+nb(r):'')}for(const[v,m]of[[1e9,'milliard'],[1e6,'million']])if(n>=v){const c=n/v|0,r=n%v;return nb(c)+' '+m+(c>1?'s':'')+(r?' '+nb(r):'')}};
+const DIT=[[/\blivret A\b/gi,'livret à'],[/\bPDG\b/g,'pé dé gé'],[/\bETF\b/g,'euh té effe'],[/\bPEA\b/g,'pé euh a'],[/\bAMF\b/g,'a emme effe'],[/https?:\S+/g,''],[/S&P 500/g,'esse pé cinq cents'],[/\bCAC\b/g,'cac'],[/\bIA\b/g,'intelligence artificielle'],[/\bCDG\b/g,'cé dé gé'],[/\bMTN\b/g,'emme té enne'],[/&/g,' et '],[/(\d)[\u202f\u00a0 ](?=\d{3}(?!\d))/g,'$1'],[/(\d+)\s*h\s*(\d\d)\b/g,(_,a,b)=>nb(+a)+' heures '+(+b?nb(+b):'')],[/(\d+):(\d\d)\b/g,(_,a,b)=>nb(+a)+' heures '+(+b?nb(+b):'')],[/(\d+)\s*h\b/g,(_,a)=>nb(+a)+' heures'],[/[+](?=\d)/g,'plus '],[/(^|\s)[-−](?=\d)/g,'$1moins '],[/%/g,' pour cent'],[/€/g,' euros'],[/\$/g,' dollars'],[/\b1er\b/g,'premier'],[/(\d+)[,.](\d+)/g,(_,a,b)=>nb(+a)+' virgule '+(b[0]==='0'&&b.length>1?'zéro ':'')+nb(+b)],[/\d+/g,x=>nb(+x)||''],[/[’‘]/g,"'"],[/[*_#`>«»"“”()\[\]/|]/g,' '],[/œ/g,'oe'],[/Œ/g,'Oe'],[/\s*[–—]\s*/g,', '],[/\s*[:;]\s+/g,', '],[/\s*…\s*/g,', '],[/,\s*,/g,','],[/\.\s*,/g,'.']];
+const propre=t=>{for(const[a,b]of DIT)t=t.replace(a,b);return t.replace(/\s+/g,' ').replace(/ ([,.])/g,'$1').trim()};
+/* une phrase par morceau ; les longues sont coupées à une virgule pour répondre plus vite */
+function coupe(t){const f=(t.match(/[^.!?\n]+[.!?]*/g)||[]).map(x=>x.trim()).filter(x=>/[a-zà-ÿ]/i.test(x)),r=[];
+/* une phrase courte seule est avalée par le modèle : on la rattache à sa voisine */
+for(const x of f){const p=r[r.length-1];if(p&&(p.length<46||x.length<34)&&p.length+x.length<200)r[r.length-1]=p+' '+x;else r.push(x)}
+/* le premier morceau reste court pour répondre vite, les autres se calculent pendant qu'il parle */
+const o=[];r.forEach((x,k)=>{const lim=k?190:115;while(x.length>lim){let c=-1;for(let i=44;i<x.length-30;i++)if((x[i]===','||/[.!?]/.test(x[i])&&x[i+1]===' ')&&(c<0||Math.abs(i-lim*.62)<Math.abs(c-lim*.62)))c=i;if(c<0)break;o.push(x.slice(0,c+1));x=x.slice(c+1).trim()}o.push(x)});return o}
+/* tirage fixe, choisi à l'écoute automatique : la voix reste la même d'une phrase à l'autre */
+let BR=null;const tirage=a=>{const u=()=>{a=(a+0x6D2B79F5)|0;let t=a;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296},N=144*260,o=new Float32Array(N);for(let i=0;i<N;i+=2){const r=Math.sqrt(-2*Math.log(1-u())),q=6.283185*u();o[i]=.8*r*Math.cos(q);o[i+1]=.8*r*Math.sin(q)}return o};
+const bruit=n=>{const z=new Float32Array(144*n);for(let t=0;t<n;t++)for(let c=0;c<144;c++)z[c*n+t]=BR[(t%260)*144+c];return z};
+const T=(d,s)=>new ort.Tensor('float32',d,s),pre=r=>Object.values(r)[0];
+async function calcule(t,pas=PAS,id){if(t.length<42)t=", "+t;t=t.replace(/[:;…]+$/,'.');if(!/[.!?,]$/.test(t))t+='.';const c=[];for(const x of('<fr>'+t+'</fr>').normalize('NFKD'))if(M.voc[x]!==undefined)c.push(M.voc[x]);
+const x=new ort.Tensor('int64',BigInt64Array.from(c,BigInt),[1,c.length]),m=T(new Float32Array(c.length).fill(1),[1,1,c.length]);
+const du=pre(await S.a.run({text_ids:x,style_dp:DP,text_mask:m})).data[0]/VIT*(1+.25*Math.max(0,1-t.length/42)),e=pre(await S.b.run({text_ids:x,style_ttl:TTL,text_mask:m})),n=Math.ceil(du*44100/3072),lm=T(new Float32Array(n).fill(1),[1,1,n]),tot=T(Float32Array.of(pas),[1]);
+let z=T(bruit(n),[1,144,n]);for(let k=0;k<pas;k++){if(id&&stop>=id)return null;z=pre(await S.c.run({noisy_latent:z,text_emb:e,style_ttl:TTL,latent_mask:lm,text_mask:m,current_step:T(Float32Array.of(k),[1]),total_step:tot}))}
+return pre(await S.d.run({latent:z})).data.slice(0,du*44100|0)}
+/* finition : silences rognés, très léger dédoublement pour garder du corps, niveau constant */
+function finir(y,virg){let m=1e-3;for(const v of y)m=Math.max(m,Math.abs(v));let a=0,b=y.length-1;while(a<b&&Math.abs(y[a])<m*.012)a++;while(b>a&&Math.abs(y[b])<m*.012)b--;a=Math.max(0,a-1000);b=Math.min(y.length,b+(virg?900:2000));
+const n=b-a,o=new Float32Array(n+800),dl=[Math.round(HZ*.011)];let r=0;for(let i=0;i<n;i++){const v=y[a+i];r+=v*v;o[i]+=v;const d=dl[0]+6*Math.sin(i/HZ*3.4),k=a+i-d,j=Math.floor(k),f=k-j;if(j>a)o[i]+=(vu==='grave'?.05:.02)*(y[j]*(1-f)+y[j+1]*f)}
+const g=Math.min(.95/m,.115/Math.sqrt(r/n+1e-9));for(let i=0;i<o.length;i++){let v=o[i]*g;o[i]=Math.abs(v)>.8?Math.sign(v)*(.8+.2*Math.tanh((Math.abs(v)-.8)*5)):v}
+for(let i=0;i<300;i++){o[i]*=i/300;o[o.length-1-i]*=i/300}return o}
+/* les blancs trop longs sont ramenés à une respiration : un peu plus de 0,1 s après une virgule, 0,26 s au plus après un point */
+function serre(o){const P=Math.round(HZ*.01),N=Math.floor(o.length/P),e=new Float32Array(N);let m=0;for(let i=0;i<N;i++){let v=0;for(let k=0;k<P;k++)v+=o[i*P+k]*o[i*P+k];e[i]=Math.sqrt(v/P);m=Math.max(m,e[i])}
+const L=[];for(let i=0;i<N;){if(e[i]>m*.03){i++;continue}let j=i;while(j<N&&e[j]<=m*.03)j++;if(i>0&&j<N&&j-i>12)L.push([i,j]);i=j}
+if(!L.length)return o;const f=Math.round(HZ*.008),out=[];let a=0;for(const[i,j]of L){const v=(j-i)/100,g=100*Math.min(v,v>.45?Math.min(.26,.2+(v-.45)*.15):.12+(v-.12)*.2),c=(i+Math.round(g*.55))*P,d=(j-Math.round(g*.45))*P;out.push([a,c]);a=d}out.push([a,o.length]);
+let n=0;for(const[x,y]of out)n+=y-x;const q=new Float32Array(n);let w=0;out.forEach(([x,y],h)=>{for(let k=x;k<y;k++){let g=1;if(h&&k-x<f)g=(k-x)/f;if(h<out.length-1&&y-k<f)g=Math.min(g,(y-k)/f);q[w++]=o[k]*g}});return q}
+/* une vraie respiration entre deux phrases */
+function souffle(o,f){const p=/[!?]$/.test(f)?.2:/\.$/.test(f)?.16:/,$/.test(f)?.05:0;if(!p)return o;const q=new Float32Array(o.length+Math.round(p*HZ));q.set(o);return q}
+async function dire(id,t){await timbre();const fs=coupe(propre(t)),tt=fs.reduce((a,f)=>a+f.length,0)||1;let nn=0;postMessage({id,plan:fs.map(f=>f.length)});for(const f of fs){if(stop>=id)return;const a=nn/tt,d0=performance.now();nn+=f.length;const y=await calcule(f,PAS,id);if(!y||stop>=id)return;const x=souffle(serre(finir(y,/,$/.test(f))),nn<tt?f:''),s=(performance.now()-d0)/1000,k=s/(x.length/HZ);if(f.length>40)PAS=k>.95?4:k>.7?5:k<.24?10:k<.33?8:6;postMessage({id,x,a,b:nn/tt,hz:HZ,s},[x.buffer])}postMessage({id,fin:1})}
+onmessage=({data:d})=>{if(d.voix&&VO[d.voix])QUI=d.voix;if(d.charger)(SRC=/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(d.src||'')?d.src:'',charger()).catch(e=>postMessage({err:String(e)}));else if(d.voix);else if('stop'in d)stop=Math.max(stop,d.stop);else file=file.then(()=>{if(d.v>=.8&&d.v<=1.6)VIT=d.v;return dire(d.id,d.t)}).catch(e=>postMessage({id:d.id,err:String(e),fin:1}))};

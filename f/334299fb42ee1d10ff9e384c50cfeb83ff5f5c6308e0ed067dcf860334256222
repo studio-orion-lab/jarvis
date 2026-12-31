@@ -1,0 +1,44 @@
+/* Jarvis hors de l'écran : fichiers gardés sur l'appareil et notifications */
+const V = 'jarvis-1.5.2', LOURD = 'jarvis-voix-1';
+const CLE = 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE6cv0PulH03JgmWAMykuGj19I5wLpQVhlffnwSWxb6uizGoCSC3HbTM/+qIR1mFmjPHE8XE+Gowc+cR9gOmVgaw==', ICI = new URL('./', location).pathname, b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0)), hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const NOYAU = ['index.html', 'socle.js', 'cerveau.js', 'coffre.js', 'three.min.js', 'data.json'];
+/* Chaque fichier de Jarvis est comparé à une liste signée. Un fichier modifié sur le site sans la signature n'est jamais servi par l'appli installée. */
+let SC = null;
+async function sceau(neuf) {
+  if (SC && !neuf) return SC; const c = await caches.open(V), g = neuf ? null : await c.match(ICI + 'sceau.json'); if (g) return SC = await g.json(); if (!neuf) return null;
+  const [t, g2] = await Promise.all(['sceau.json', 'sceau-sig.json'].map(f => fetch(f, { cache: 'no-cache' }).then(r => { if (!r.ok) throw Error(f); return r.text(); })));
+  const k = await crypto.subtle.importKey('spki', b64(CLE), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, b64(JSON.parse(g2).s), new TextEncoder().encode(t))) throw Error('signature');
+  const j = JSON.parse(t); if ('jarvis-' + j.v !== V) throw Error('version'); await c.put(ICI + 'sceau.json', new Response(t, { headers: { 'Content-Type': 'application/json' } })); return SC = j;
+}
+async function prends(f, s) { // f : chemin relatif, présent dans la liste signée
+  const r = await fetch(ICI + f, { cache: 'no-cache' }); if (!r.ok) throw Error(f + ' ' + r.status); const b = await r.arrayBuffer();
+  if (hex(await crypto.subtle.digest('SHA-256', b)) !== s.f[f]) { const e = Error(f); e.sceau = f; throw e; }
+  const h = new Headers(r.headers); h.delete('content-encoding'); h.delete('content-length'); return new Response(b, { status: 200, headers: h });
+}
+/* une nouvelle version vient d'être posée sur le site : le fichier est accepté s'il est dans SA liste signée */
+async function suivante(f) {
+  const [t, g] = await Promise.all(['sceau.json', 'sceau-sig.json'].map(f => fetch(ICI + f, { cache: 'no-cache' }).then(r => r.text()))), k = await crypto.subtle.importKey('spki', b64(CLE), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  if (!await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, k, b64(JSON.parse(g).s), new TextEncoder().encode(t))) return null; const j = JSON.parse(t); return 'jarvis-' + j.v !== V && j.f[f] ? prends(f, j) : null;
+}
+const dis = async m => { for (const c of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) c.postMessage(m); };
+self.addEventListener('install', e => { e.waitUntil((async () => { try { const s = await sceau(true), c = await caches.open(V); for (const f of NOYAU) await c.put(ICI + f, await prends(f, s)); } catch (x) { await caches.delete(V); await dis({ sceau: 'ko', f: x.sceau || x.message }); throw x; } await self.skipWaiting(); })()); });
+self.addEventListener('activate', e => e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== V && k !== LOURD) await caches.delete(k); await self.clients.claim(); await dis({ sceau: 'ok' }); })()));
+self.addEventListener('message', e => { if (e.data?.sceau) e.waitUntil((async () => { if (await sceau()) e.source?.postMessage({ sceau: 'ok' }); })()); });
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url); if (e.request.method !== 'GET' || u.origin !== location.origin || !u.pathname.startsWith(ICI) || u.pathname.endsWith('.php') || e.request.headers.has('range')) return;
+  let f = u.pathname.slice(ICI.length); if (f === '' || f.endsWith('/')) f += 'index.html';
+  const lourd = /^(voix|majordome|v-maj|v-vive|photos|polices|icones|visage)\//.test(f) && !/\.js$/.test(f);
+  e.respondWith((async () => {
+    const s = await sceau(), c = await caches.open(/^voix\/.*\.bin$/.test(f) ? LOURD : V), k = ICI + f;
+    if (s?.f[f]) { const g = await c.match(k); if (g) return g; try { const r = await prends(f, s); c.put(k, r.clone()).catch(() => {}); return r; } catch (x) { if (!x.sceau) throw x; const n = await suivante(f).catch(() => null); if (n) { self.registration.update().catch(() => {}); return n; } await dis({ sceau: 'ko', f }); return new Response('Fichier modifié sans signature.', { status: 409 }); } }
+    if (lourd) { const g = await c.match(k); if (g) return g; const r = await fetch(e.request); if (r.ok) c.put(k, r.clone()).catch(() => {}); return r; }
+    try { const r = await fetch(e.request); if (r.ok) c.put(k, r.clone()).catch(() => {}); return r; } catch (x) { const g = await c.match(k) || (e.request.mode === 'navigate' && await c.match(ICI + 'index.html')); if (g) return g; throw x; }
+  })());
+});
+self.addEventListener('push', e => e.waitUntil((async () => {
+  let l = []; try { const r = await fetch('api.php?op=avis', { credentials: 'same-origin' }); l = (await r.json()).avis || []; } catch {}
+  if (!l.length) l = [{ t: 'Jarvis', x: 'J’ai quelque chose pour vous.' }];
+  for (const a of l.slice(-3)) await self.registration.showNotification(a.t, { body: a.x, icon: 'icones/icone-192.png', badge: 'icones/icone-192.png', tag: 'jarvis-' + (a.q || ''), lang: 'fr' });
+})()));
+self.addEventListener('notificationclick', e => { e.notification.close(); e.waitUntil((async () => { const l = await self.clients.matchAll({ type: 'window' }); if (l[0]) return l[0].focus(); return self.clients.openWindow('./'); })()); });
